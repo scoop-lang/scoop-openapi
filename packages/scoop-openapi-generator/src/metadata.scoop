@@ -1,0 +1,107 @@
+package scoop.openapi.generator
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.collections.*
+import scoop.text.*
+
+import scoop.regex.*
+
+private fun parseMeta(value: String, source: JsonValue): JsonValue {
+    try {
+        return Json.parse(value)
+    } catch (_: DecodingException) {
+        fail(source, "invalid JSON in @Schema")
+    }
+}
+
+internal fun overrideSchema(meta: JsonValue?): JsonValue? {
+    val source = meta ?: return None
+    val schema = source.arg(4L)
+    if (schema == "") return None
+    val result = parseMeta(schema, source)
+    if (result.kind != JsonValueKind.Object) fail(source, "@Schema.json must be a JSON object")
+    return Some(result)
+}
+
+internal fun Generator.decorate(
+    base: JsonValue,
+    annotations: List<JsonValue>,
+    meta: JsonValue?
+): JsonValue {
+    if (annotations.size == 0L) return base
+    val kind = base["type"]?.asString() ?: ""
+    val min = find(annotations, "Min")
+    val max = find(annotations, "Max")
+    val length = find(annotations, "Length")
+    val pattern = find(annotations, "Pattern")
+    if ((present(min) || present(max)) && kind != "integer" && kind != "number")
+        fail(min ?: max!!, "@Min and @Max require a number")
+    if ((present(length) || present(pattern)) && kind != "string")
+        fail(length ?: pattern!!, "@Length and @Pattern require a string")
+    if (present(min) && present(max) && min!!.arg(0L).toLong() > max!!.arg(0L).toLong())
+        fail(min!!, "@Min exceeds @Max")
+    val extra = jsonObject {
+        if (present(meta)) {
+            val m = meta!!
+            if (m.arg(0L) != "") add("description", str(m.arg(0L)))
+            if (m.arg(2L) != "") add("format", str(m.arg(2L)))
+            val example = m.arg(3L)
+            if (example != "")
+                add(
+                    "examples",
+                    JsonValue
+                        .fromArray([if (kind == "string") str(example) else parseMeta(example, m)])
+                )
+        }
+        if (present(min)) add("minimum", JsonValue.fromNumberToken(min!!.arg(0L)))
+        if (present(max)) add("maximum", JsonValue.fromNumberToken(max!!.arg(0L)))
+        if (present(length)) {
+            val lower = length!!.arg(0L).toLong()
+            val upper = length!!.arg(1L).toLong()
+            if (lower < 0L || upper < -1L || (upper >= 0L && upper < lower))
+                fail(length!!, "invalid @Length bounds")
+            add("minLength", JsonValue.fromLong(lower))
+            if (upper >= 0L) add("maxLength", JsonValue.fromLong(upper))
+        }
+        if (present(pattern)) {
+            val regex = pattern!!.arg(0L)
+            try {
+                Regex(regex).use { _ -> Unit }
+            } catch (_: RegexSyntaxException) {
+                fail(pattern!!, "invalid @Pattern")
+            }
+            add("pattern", str(regex))
+        }
+    }
+    return combine(base, extra)
+}
+
+/** Never evaluate application code. Omit nonliteral defaults from the spec. */
+internal fun Generator.literalDefault(ref: JsonValue, optional: Boolean): JsonValue? {
+    val request = jsonObject {
+        add("owner", ref.field("owner"))
+        add("parameter", ref.field("parameter"))
+    }
+    val entry = ctx.describeDefaults([request])[0L]
+    if (entry.kind == JsonValueKind.Null) return None
+    val body = entry.field("definition").field("body")
+    if (body.field("statements").size != 0L) return None
+    val op = body.field("value").field("operation")
+    val value = when (op.text("kind")) {
+        "integerLiteral" -> JsonValue.fromNumberToken(op.field("value").text("value"))
+        "booleanLiteral" -> op.field("value")
+        "stringLiteral" -> op.field("value")
+        "noneLiteral" -> JsonValue.nullValue()
+        "variantConstruct" ->
+            if (optional && op.items("arguments").size == 0L) JsonValue.nullValue() else return None
+        else -> return None
+    }
+    return Some(value)
+}
+
+internal fun withDefault(base: JsonValue, fallback: JsonValue?): JsonValue {
+    val value = fallback ?: return base
+    return combine(base, jsonObject { add("default", value) })
+}

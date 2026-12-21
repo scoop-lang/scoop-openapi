@@ -1,0 +1,11 @@
+schema = 1
+
+[workspace]
+members = ["packages/scoop.openapi", "packages/scoop-openapi-generator", "integration"]
+default-members = ["packages/scoop.openapi", "packages/scoop-openapi-generator"]
+
+[workspace.cone]
+authors = [{ name = "Scoop contributors", url = "https://github.com/scoop-lang" }]
+repository = "https://github.com/scoop-lang/scoop-openapi"
+documentation = "https://github.com/scoop-lang/scoop-openapi/blob/main/README.md"
+license = "MIT OR Apache-2.0"

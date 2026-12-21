@@ -1,0 +1,74 @@
+package scoop.openapi
+
+import scoop.collections.*
+import scoop.http.server.*
+import scoop.json.*
+import scoop.text.*
+
+/** Generated on the companion of a controller. No controller instance is needed for documentation. */
+public interface ApiModule<T> {
+    public fun definition(): ApiDefinition<T>
+}
+
+internal class Endpoint<T>(
+    val method: String,
+    val path: String,
+    val operation: JsonValue,
+    val invoke: suspend (T, ApiRequest) -> HttpResult
+) {
+    fun bind(instance: T, schemas: JsonValue): HttpHandler = suspend { context ->
+        invoke(instance, ApiRequest(context, operation, schemas))
+    }
+}
+
+public class ApiDefinition<T> public constructor(schemasJson: String = "{}") {
+    internal val schemas: JsonValue = Json.parse(schemasJson)
+    internal val endpoints = ArrayList<Endpoint<T>>()
+
+    public fun endpoint(
+        method: String,
+        path: String,
+        operationJson: String,
+        handler: suspend (T, ApiRequest) -> HttpResult
+    ) {
+        endpoints.add(Endpoint<T>(method, path, Json.parse(operationJson), handler))
+    }
+}
+
+internal class Route(val method: String, val path: String, val handler: HttpHandler)
+
+/** Immutable after construction. The JSON export and HTTP handler share the same document. */
+public class OpenApi internal constructor(
+    private val document: String,
+    private val routes: Array<Route>
+) {
+    public fun specJson(): String = document
+
+    public fun specHandler(): HttpHandler {
+        val data = document.toByteArray()
+        return suspend { _ -> bytes(data, "application/json") }
+    }
+
+    public fun mount(router: RouterBuilder) {
+        for (entry in routes)
+            router.route(entry.method, entry.path, entry.handler)
+    }
+
+    /** Loads a pinned Swagger UI distribution. The default spec is served by this app. */
+    public fun swaggerUi(specPath: String = "/openapi.json"): HttpHandler {
+        val url = Json.stringify(JsonValue.fromString(specPath)).replace("<", "\\u003c")
+        val html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>API</title>" +
+            "<link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css\"></head>" +
+            "<body><div id=\"swagger-ui\"></div><script src=\"https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js\"></script>" +
+            "<script>SwaggerUIBundle({dom_id:'#swagger-ui',validatorUrl:null,url:" +
+            url +
+            "})</script></body></html>"
+        return suspend { _ -> bytes(html.toByteArray(), "text/html; charset=utf-8") }
+    }
+}
+
+public fun openApi(configure: OpenApiBuilder.() -> Unit): OpenApi {
+    val builder = OpenApiBuilder()
+    builder.configure()
+    return builder.build()
+}

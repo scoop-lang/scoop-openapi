@@ -1,0 +1,64 @@
+package example.users
+
+import scoop.test.*
+import scoop.json.*
+import scoop.openapi.*
+
+internal enum Event {
+    @Serialize(rename = "done") End,
+    Count(Int),
+    Item {title: String}
+    @GenerateWith("scoop.codec", ["ValueEncoder<Event>", "ValueDecoder<Event>"])
+    public companion object : ValueEncoder<Event>, ValueDecoder<Event>
+}
+
+internal class Node(
+    val event: Event,
+    val child: Node? = None,
+    @Serialize(emitNull = true) val label: String? = None,
+    @Serialize(required = true) val detail: Int? = None,
+    val limit: Int = 3
+) {
+    @GenerateWith("scoop.codec", ["ValueEncoder<Node>", "ValueDecoder<Node>"])
+    public companion object : ValueEncoder<Node>, ValueDecoder<Node>
+}
+
+@Api
+internal interface TreeApi {
+    @Put("/tree")
+    public fun update(@Body value: Node): Node
+
+    @GenerateWith("scoop.openapi", ["ApiModule<TreeApi>"])
+    public companion object : ApiModule<TreeApi>
+}
+
+@Test
+private class SchemaTests {
+    @Test
+    fun recursiveModelsAndEnumWireFormat() {
+        val api = openApi { document(TreeApi.Companion) }
+        val schemas = Json.parse(api.specJson())["components"]!!["schemas"]!!
+        assertEquals(4L, schemas.size)
+        val input = schemas["NodeInput"]!!
+        assertEquals("[\"event\",\"detail\"]", Json.stringify(input["required"]!!))
+        assertEquals(
+            "#/components/schemas/NodeInput",
+            input["properties"]!!["child"]!!["anyOf"]!!.elements()[0L]["$ref"]!!.asString()
+        )
+        val output = schemas["NodeOutput"]!!
+        assertEquals(
+            "[\"event\",\"label\",\"detail\",\"limit\"]",
+            Json.stringify(output["required"]!!)
+        )
+        val cases = schemas["EventOutput"]!!["oneOf"]!!.elements()
+        assertTrue(cases[0L]["properties"]!!.containsKey("done"))
+        assertEquals("array", cases[1L]["properties"]!!["Count"]!!["type"]!!.asString())
+        assertEquals("object", cases[2L]["properties"]!!["Item"]!!["type"]!!.asString())
+    }
+
+    @Test
+    fun serviceDocument() {
+        val api = userApi(Some(UserController("Lin")))
+        assertEquals(userApi(None).specJson(), api.specJson())
+    }
+}

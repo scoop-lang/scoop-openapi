@@ -1,0 +1,125 @@
+package scoop.openapi.generator
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.collections.*
+import scoop.text.*
+
+internal struct Binding(val name: String, val value: String, val omit: Boolean = false)
+
+internal fun Handler.bind(p: JsonValue) {
+    val name = p.text("name")
+    val(kind, a) = gen
+        .select(p, ["PathParam", "Query", "Header", "Cookie", "QueryObject", "Context", "Body"]) ?:
+        fail(p, "missing parameter binding for " + name)
+    val ty = p.typeOf("valueType")
+    val spelling = gen.names.spelling(ty)
+    val calling = p.field("calling")
+    val fallback = calling.optional("default")
+    if (calling.text("kind") != "required" && !present(fallback))
+        fail(p, "API parameters must be ordinary value parameters")
+    if (kind == "Body" || kind == "QueryObject" || kind == "Context") {
+        if (present(fallback)) fail(a, "@" + kind + " cannot have a default argument")
+        val expression = when (kind) {
+            "Context" -> {
+                val shape = gen.ctx.describe(ty).field("shape")
+                if (shape.text("kind") !=
+                    "nominal" ||
+                    shape.items("sourcePath").joinToString(".") { item -> item.asString() } !=
+                    "scoop.http.server.HttpContext"
+                )
+                    fail(a, "@Context requires HttpContext")
+                "request.context"
+            }
+
+            "QueryObject" -> queryObject(ty, spelling, a)
+
+            else -> {
+                if (present(requestBody)) fail(a, "multiple @Body parameters")
+                if (verb == "GET" || verb == "HEAD") fail(a, verb + " must not bind a request body")
+                val schema = gen.schema(ty, true, p.items("annotations"))
+                requestBody = Some(
+                    jsonObject {
+                        add("required", bool(true))
+                        add("content", content(schema))
+                    }
+                )
+                "request.body<" + spelling + ">()"
+            }
+        }
+        args.add(Binding(name, body.save(expression)))
+        return
+    }
+    val source = if (kind == "PathParam") "path" else kind.lowercaseAscii()
+    val key = a.arg(0L).or(name)
+    val nullable = ty.isDeclaration(gen.option)
+    val single = if (nullable) ty.arguments[0L] else ty
+    val scalar = gen.scalarName(single)
+    if (scalar == "" || scalar == "Unit") fail(a, "expected a scalar " + source + " parameter")
+    val required = !nullable && !present(fallback)
+    if (!required && source == "path") fail(a, "path parameters cannot be optional or defaulted")
+    val literalValue = if (present(fallback)) gen.literalDefault(fallback!!, nullable) else None
+    val base = gen.schema(single, true, p.items("annotations"))
+    val schema = if (nullable) base else withDefault(base, literalValue)
+    val index = parameter(key, source, a.arg(1L), schema, required, a)
+    val lookup = "(" + literal(source) + ", " + literal(key) + ")"
+    val quoted = scalar == "String" || scalar == "Char"
+    val decode = "request.scalar<" + gen.names.spelling(single) + ">(" + index.toString() + "L, "
+    val suffix = ", " + quoted.toString() + ")"
+    if (required) {
+        args.add(Binding(name, body.save(decode + "request.required" + lookup + suffix)))
+        return
+    }
+    val raw = body.name()
+    val local = body.name()
+    val option = gen.names.core("Option")
+    val decoded = decode + raw + suffix
+    val provided = if (nullable) option + ".Some(" + decoded + ")" else decoded
+    val defaultValue = if (nullable) "" else scalarDefault(literalValue, scalar)
+    val usesNone = nullable && literalValue?.kind == Some(JsonValueKind.Null)
+    val omit = present(fallback) && !usesNone && defaultValue == ""
+    val actual = if (omit) option + ".Some(" + provided + ")" else provided
+    val absent = if (omit || nullable) option + ".None" else defaultValue
+    val resultType = if (omit) option + "<" + spelling + ">" else spelling
+    body
+        .line(
+            f"val ${local}: ${resultType} = when (request.read${lookup}) {\ncase ${
+                option
+            }.Some(val ${raw}) -> ${actual}\ncase ${option}.None -> ${absent}\n}"
+        )
+    args.add(Binding(name, local, omit))
+}
+
+private fun scalarDefault(fallback: JsonValue?, scalar: String): String {
+    val value = fallback ?: return ""
+    return when (scalar) {
+        "String" -> literal(value.asString())
+        "Boolean" -> value.asBoolean().toString()
+        "Int" -> value.asNumberToken()
+        "Long" -> value.asNumberToken() + "L"
+        "UInt" -> value.asNumberToken() + "U"
+        "ULong" -> value.asNumberToken() + "UL"
+        else -> ""
+    }
+}
+
+private fun Handler.queryObject(ty: TypeExpr, spelling: String, a: JsonValue): String {
+    val shape = gen.ctx.describe(ty).field("shape")
+    if (shape.text("kind") != "nominal" || !isRecord(shape.field("nominalKind")))
+        fail(a, "@QueryObject requires a flat record")
+    val first = parameters.size
+    for (slot in Members(gen.ctx.membersOf(ty)).primary(true)) {
+        val field = gen.wireField(slot, true) ?: continue
+        val underlying = if (slot.applied.isDeclaration(gen.option))
+            slot.applied.arguments[0L]
+        else
+            slot.applied
+        val name = gen.scalarName(underlying)
+        if (name == "" || name == "Unit")
+            fail(a, "@QueryObject fields must be scalar: " + slot.name)
+        val _ = parameter(field.name, "query", "", field.value, field.required, a)
+    }
+    if (first == parameters.size) fail(a, "empty @QueryObject")
+    return f"request.query<${spelling}>(${first}L, ${parameters.size}L)"
+}

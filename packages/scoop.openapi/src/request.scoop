@@ -1,0 +1,75 @@
+package scoop.openapi
+
+import scoop.http.server.*
+import scoop.json.*
+import scoop.text.*
+
+internal fun badRequest(detail: String): Nothing = throw HttpRejection(text(detail, 400U))
+
+/** Bindings used by the generated handler. All lookups preserve missing vs malformed inputs. */
+public class ApiRequest internal constructor(
+    public val context: HttpContext,
+    private val operation: JsonValue,
+    private val schemas: JsonValue
+) {
+    public fun read(source: String, name: String): String? = when (source) {
+        "path" -> Some(context.pathParams.text(name))
+        "query" -> context.request.query.optionalText(name)
+        "header" -> context.request.headers.getSingle(name)
+        "cookie" -> context.request.cookies.getSingle(name)
+        else -> throw IllegalArgumentException(Some("unknown parameter source " + source))
+    }
+
+    public fun required(source: String, name: String): String = read(source, name) ?:
+        badRequest("missing " + source + " parameter " + name)
+
+    public fun <T> scalar(index: Long, raw: String, quoted: Boolean): T
+        where T.Companion : ValueDecoder<T> {
+        val param = operation["parameters"]!!.elements()[index]
+        val name = param["name"]!!.asString()
+        try {
+            val value = if (quoted) JsonValue.fromString(raw) else Json.parse(raw)
+            validate(value, param["schema"]!!, schemas, name)
+            return Json.decodeFromValue<T>(value)
+        } catch (_: DecodingException) {
+            badRequest("invalid parameter " + name)
+        }
+    }
+
+    public fun <T> query(first: Long, end: Long): T where T.Companion : ValueDecoder<T> {
+        val query = context.request.query
+        val result = query.decode<T>(QueryDecodeOptions(QueryUnknownFields.Ignore))
+        val params = operation["parameters"]!!.elements()
+        for (i in first..<end) {
+            val name = params[i]["name"]!!.asString()
+            val schema = params[i]["schema"]!!
+            val raw = query.optionalText(name) ?: continue
+            val base = baseSchema(schema)
+            if (base["type"]?.asString() == Some("string")) {
+                validate(JsonValue.fromString(raw), schema, schemas, name)
+            } else {
+                try {
+                    validate(Json.parse(raw), schema, schemas, name)
+                } catch (_: DecodingException) {
+                    badRequest("invalid query parameter " + name)
+                }
+            }
+        }
+        return result
+    }
+
+    public suspend fun <T> body(): T where T.Companion : ValueDecoder<T> {
+        val value = context.request.body.json<JsonValue>()
+        val schema = operation["requestBody"]!!["content"]!!["application/json"]!!["schema"]!!
+        try {
+            validate(value, schema, schemas, "body")
+            return Json.decodeFromValue<T>(value)
+        } catch (_: DecodingException) {
+            badRequest("invalid JSON request body")
+        }
+    }
+
+    public fun <T> reply(value: T, status: UInt): HttpResult where T.Companion : ValueEncoder<T> =
+        json(value, status = status)
+    public fun noContent(status: UInt): HttpResult = empty(status)
+}

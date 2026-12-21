@@ -1,0 +1,41 @@
+package scoop.openapi.generator
+
+import scoop.generator.*
+import scoop.json.*
+import scoop.test.*
+
+@Test
+private class PathTests {
+    @Test
+    fun joinAndExtract() {
+        val source = jsonObject {}
+        assertEquals("/", joinPath("", "", source))
+        assertEquals("/v1/users", joinPath("/v1/", "/users", source))
+        assertEquals("/v1/", joinPath("/v1", "/", source))
+        val names = pathNames("/teams/{team}/users/{name}", source)
+        assertTrue(names.contains("team"))
+        assertTrue(names.contains("name"))
+    }
+
+    @Test
+    fun invalidPaths() {
+        val source = jsonObject {}
+        for (path in ["/{}", "/{x}/{x}", "/{*tail}", "/bad{x}", "/{nested{}}"]) {
+            assertFailsWith<GenerationError> { val _ = pathNames(path, source) }
+        }
+        for (path in ["bad", "/users?q=x", "/#fragment", "/bad path"]) {
+            assertFailsWith<GenerationError> { val _ = joinPath("", path, source) }
+        }
+    }
+
+    @Test
+    fun collisions() {
+        val paths = Paths()
+        val source = jsonObject {}
+        paths.add("GET", "/{id}", "one", source)
+        paths.add("POST", "/{id}", "two", source)
+        assertFailsWith<GenerationError> { paths.add("GET", "/{id}", "three", source) }
+        assertFailsWith<GenerationError> { paths.add("PUT", "/{name}", "three", source) }
+        assertFailsWith<GenerationError> { paths.add("GET", "/x", "one", source) }
+    }
+}

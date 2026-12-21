@@ -1,0 +1,117 @@
+package scoop.openapi
+
+import scoop.collections.*
+import scoop.json.*
+import scoop.text.*
+
+private fun invalid(detail: String): Nothing = throw IllegalArgumentException(Some(detail))
+
+private fun toObject(values: LinkedHashMap<String, JsonValue>): JsonValue = jsonObject {
+    for (key in values.keys)
+        add(key, values[key]!!)
+}
+
+public class OpenApiBuilder internal constructor() {
+    public var title: String = "API"
+    public var version: String = "1.0.0"
+    public var description: String = ""
+    private val routes = ArrayList<Route>()
+    private val paths = LinkedHashMap<String, LinkedHashMap<String, JsonValue>>()
+    private val templates = HashMap<String, String>()
+    private val ids = HashSet<String>()
+    private val schemas = LinkedHashMap<String, JsonValue>()
+    private val security = LinkedHashMap<String, JsonValue>()
+    private val requiredSchemes = HashSet<String>()
+    private val servers = ArrayList<JsonValue>()
+
+    public fun server(url: String) {
+        servers.add(jsonObject { add("url", JsonValue.fromString(url)) })
+    }
+
+    public fun securityScheme(name: String, scheme: JsonValue) {
+        if (security.containsKey(name)) invalid("duplicate security scheme: " + name)
+        security[name] = scheme
+    }
+
+    public fun bearer(name: String = "bearerAuth") {
+        securityScheme(name, Json.parse("{\"type\":\"http\",\"scheme\":\"bearer\"}"))
+    }
+
+    public fun <T> register(module: ApiModule<T>, controller: T) {
+        val definition = module.definition()
+        include(definition)
+        for (endpoint in definition.endpoints)
+            routes
+                .add(
+                    Route(
+                        endpoint.method,
+                        endpoint.path,
+                        endpoint.bind(controller, definition.schemas)
+                    )
+                )
+    }
+
+    public fun <T> document(module: ApiModule<T>) {
+        include(module.definition())
+    }
+
+    private fun <T> include(definition: ApiDefinition<T>) {
+        for ((key, schema) in definition.schemas.members()) {
+            if (schemas.containsKey(key) && Json.stringify(schemas[key]!!) != Json.stringify(schema)
+            )
+                invalid("conflicting component schema: " + key)
+            schemas[key] = schema
+        }
+        for (endpoint in definition.endpoints) {
+            val path = endpoint.path
+            val shape = path
+                .split('/')
+                .map { part -> if (part.startsWith("{")) "{}" else part }
+                .joinToString("/")
+            if ((templates[shape] ?: path) != path) invalid("ambiguous path: " + path)
+            templates[shape] = path
+            val group = paths[path] ?: LinkedHashMap<String, JsonValue>()
+            val verb = endpoint.method.lowercaseAscii()
+            if (group.containsKey(verb)) invalid("duplicate route: " + verb + " " + path)
+            val operation = endpoint.operation
+            val id = operation["operationId"]!!.asString()
+            if (!ids.add(id)) invalid("duplicate operationId: " + id)
+            val schemes = operation["security"]?.elements() ?: []
+            for (item in schemes)
+                for (name in item.keys()) {
+                    val _ = requiredSchemes.add(name)
+                }
+            group[verb] = operation
+            paths[path] = group
+        }
+    }
+
+    internal fun build(): OpenApi {
+        if (title == "" || version == "") invalid("title and version must not be empty")
+        for (name in requiredSchemes)
+            if (!security.containsKey(name)) invalid("undefined security scheme: " + name)
+        val config = this
+        val info = jsonObject {
+            add("title", JsonValue.fromString(config.title))
+            add("version", JsonValue.fromString(config.version))
+            if (config.description != "")
+                add("description", JsonValue.fromString(config.description))
+        }
+        val operations = jsonObject {
+            for (path in config.paths.keys)
+                add(path, toObject(config.paths[path]!!))
+        }
+        val components = jsonObject {
+            add("schemas", toObject(config.schemas))
+            if (config.security.size > 0L) add("securitySchemes", toObject(config.security))
+        }
+        val doc = jsonObject {
+            add("openapi", JsonValue.fromString("3.1.2"))
+            add("info", info)
+            if (config.servers.size > 0L) add("servers", JsonValue.fromArray(config.servers))
+            add("paths", operations)
+            add("components", components)
+        }
+        return OpenApi(Json.stringify(doc), routes.toArray())
+    }
+}

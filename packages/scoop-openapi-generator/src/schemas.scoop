@@ -1,0 +1,206 @@
+package scoop.openapi.generator
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.collections.*
+import scoop.text.*
+
+/** Core symbols are resolved by declaration identity, including when the app shadows a name. */
+internal fun Generator.scalarName(ty: TypeExpr): String {
+    if (ty.kind != "nominal") return ""
+    val name = ctx.describe(ty).text("name")
+    if (primitive(name) == None) return ""
+    return if (ty.isDeclaration(ctx.coreId(name))) name else ""
+}
+
+private fun primitive(name: String): String? = when (name) {
+    "String" -> Some("{\"type\":\"string\"}")
+    "Char" -> Some("{\"type\":\"string\",\"minLength\":1,\"maxLength\":1}")
+    "Boolean" -> Some("{\"type\":\"boolean\"}")
+    "Int8" -> Some("{\"type\":\"integer\",\"minimum\":-128,\"maximum\":127}")
+    "UInt8" -> Some("{\"type\":\"integer\",\"minimum\":0,\"maximum\":255}")
+    "Int16" -> Some("{\"type\":\"integer\",\"minimum\":-32768,\"maximum\":32767}")
+    "UInt16" -> Some("{\"type\":\"integer\",\"minimum\":0,\"maximum\":65535}")
+    "Int" -> Some("{\"type\":\"integer\",\"format\":\"int32\"}")
+    "Long" -> Some("{\"type\":\"integer\",\"format\":\"int64\"}")
+    "UInt" -> Some("{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967295}")
+    "ULong" -> Some("{\"type\":\"integer\",\"minimum\":0,\"maximum\":18446744073709551615}")
+    "Float" -> Some("{\"type\":\"number\",\"format\":\"float\"}")
+    "Double" -> Some("{\"type\":\"number\",\"format\":\"double\"}")
+    "Unit" -> Some("{\"type\":\"null\"}")
+    else -> None
+}
+
+internal fun tupleSchema(elements: List<JsonValue>): JsonValue = jsonObject {
+    add("type", str("array"))
+    if (elements.size > 0L) add("prefixItems", JsonValue.fromArray(elements))
+    add("minItems", JsonValue.fromLong(elements.size))
+    add("maxItems", JsonValue.fromLong(elements.size))
+}
+
+private fun arraySchema(value: JsonValue): JsonValue = jsonObject {
+    add("type", str("array"))
+    add("items", value)
+}
+
+internal fun Generator.schema(
+    ty: TypeExpr,
+    input: Boolean,
+    annotations: List<JsonValue> = []
+): JsonValue {
+    val meta = find(annotations, "Schema")
+    val custom = overrideSchema(meta)
+    val underlying = if (ty.isDeclaration(option)) ty.arguments[0L] else ty
+    val base = custom ?: describeSchema(underlying, input)
+    val decorated = decorate(base, annotations, meta)
+    if (!ty.isDeclaration(option)) return decorated
+    return jsonObject {
+        add("anyOf", JsonValue.fromArray([decorated, Json.parse("{\"type\":\"null\"}")]))
+    }
+}
+
+private fun Generator.describeSchema(ty: TypeExpr, input: Boolean): JsonValue {
+    if (ty.isDeclaration(option)) return schema(ty, input)
+    if (ty.kind == "tuple") return tupleSchema(ty.elements.map { item -> schema(item, input) })
+    val scalar = scalarName(ty)
+    if (scalar != "") return Json.parse(primitive(scalar)!!)
+    val shape = ctx.describe(ty).field("shape")
+    if (shape.text("kind") != "nominal")
+        throw GenerationError("unsupported schema type; supply @Schema(json = ...)")
+    val path = shape.items("sourcePath").joinToString(".") { item -> item.asString() }
+    if (path == "scoop.json.JsonValue") return jsonObject {}
+    val args = ty.arguments
+    if (ty.isDeclaration(ctx.coreId("Array")) ||
+        ty.isDeclaration(ctx.coreId("ArrayList")) ||
+        path ==
+        "scoop.collections.HashSet" ||
+        path ==
+        "scoop.collections.LinkedHashSet" ||
+        path ==
+        "scoop.collections.ArrayDeque"
+    )
+        return arraySchema(schema(args[0L], input))
+    if (path ==
+        "scoop.collections.HashMap" ||
+        path ==
+        "scoop.collections.LinkedHashMap" ||
+        path ==
+        "scoop.collections.TreeMap"
+    )
+        return arraySchema(tupleSchema(args.map { arg -> schema(arg, input) }))
+    return component(ty, shape, input)
+}
+
+private fun Generator.typeName(ty: TypeExpr): String {
+    if (ty.kind == "tuple")
+        return "Tuple_" + ty.elements.joinToString("_") { item -> typeName(item) }
+    val parts = ctx.describe(ty).field("shape").items("sourcePath")
+    val name = parts[parts.size - 1L].asString()
+    if (ty.arguments.size == 0L) return name
+    return name + "_" + ty.arguments.joinToString("_") { item -> typeName(item) }
+}
+
+/** Reserve the component before traversing fields, so recursive models refer back to it. */
+private fun Generator.component(ty: TypeExpr, shape: JsonValue, input: Boolean): JsonValue {
+    val annotations = shape.items("annotations")
+    val meta = find(annotations, "Schema")
+    val name = (meta?.arg(1L) ?: "").or(typeName(ty)) + (if (input) "Input" else "Output")
+    for (ch in name) {
+        val alpha = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+        val digit = ch >= '0' && ch <= '9'
+        if (!alpha && !digit && ch != '-' && ch != '.' && ch != '_')
+            throw GenerationError(
+                "invalid component name " + name + "; use @Schema(name = ...)",
+                shape["origin"]
+            )
+    }
+    val ref = jsonObject { add("$ref", str("#/components/schemas/" + name)) }
+    val identity = Json.stringify(ty.wire)
+    if (owners.containsKey(name)) {
+        if (owners[name] != Some(identity))
+            throw GenerationError(
+                "duplicate schema name " + name + "; set @Schema(name = ...)",
+                shape["origin"]
+            )
+        return ref
+    }
+    owners[name] = identity
+    val base = overrideSchema(meta) ?: model(ty, shape.field("nominalKind"), input)
+    schemas[name] = decorate(base, annotations, meta)
+    return ref
+}
+
+private fun Generator.model(ty: TypeExpr, kind: JsonValue, input: Boolean): JsonValue {
+    val members = Members(ctx.membersOf(ty))
+    if (kind.text("kind") == "enum") {
+        val variants = ArrayList<JsonValue>()
+        for (variant in members.variants) {
+            val a = variant
+                .items("annotations")
+                .find { value -> value.text("annotation") == serialize.value }
+            val key = (a?.arg(0L) ?: "").or(variant.text("name"))
+            val slots = members.variantSlots(variant)
+            val data = if (variant.text("style") == "positional")
+                tupleSchema(slots.map { slot -> schema(slot.applied, input, slot.annotations) })
+            else
+                record(slots, input)
+            variants
+                .add(
+                    jsonObject {
+                        add("type", str("object"))
+                        add("properties", jsonObject { add(key, data) })
+                        add("required", JsonValue.fromArray([str(key)]))
+                        add("additionalProperties", bool(false))
+                    }
+                )
+        }
+        if (variants.size == 0L) throw GenerationError("cannot describe an empty enum")
+        return jsonObject { add("oneOf", JsonValue.fromArray(variants)) }
+    }
+    if (!isRecord(kind)) throw GenerationError("use @Schema(json = ...) for a custom codec")
+    return record(if (input) members.primary(true) else members.stored(), input)
+}
+
+internal struct Field(val name: String, val required: Boolean, val value: JsonValue)
+
+internal fun Generator.wireField(slot: Slot, input: Boolean): Field? {
+    val config = slot.annotation(serialize)
+    if (!slot.mapped || (config?.flag(3L) ?: false)) return None
+    val key = (config?.arg(0L) ?: "").or(slot.name)
+    val optional = slot.declared.isDeclaration(option)
+    val omitted = if (!optional)
+        false
+    else if (!slot.hasDefault)
+        true
+    else
+        when (slot.simpleDefault(ctx, option)) {
+            case Some(SimpleDefault.Absent) -> true
+            else -> false
+        }
+    val required = (config?.flag(1L) ?: false) ||
+        (if (input) !optional && !slot.hasDefault else !omitted || (config?.flag(2L) ?: false))
+    var description = schema(slot.applied, input, slot.annotations)
+    if (input && slot.hasDefault)
+        description = withDefault(description, literalDefault(slot.defaultRef!!, optional))
+    return Some(Field(key, required, description))
+}
+
+private fun Generator.record(slots: List<Slot>, input: Boolean): JsonValue {
+    val keys = HashSet<String>()
+    val properties = ArrayList<(String, JsonValue)>()
+    val required = ArrayList<JsonValue>()
+    for (slot in slots) {
+        val field = wireField(slot, input) ?: continue
+        if (!keys.add(field.name))
+            throw GenerationError("duplicate serialized name " + field.name, Some(slot.origin))
+        properties.add((field.name, field.value))
+        if (field.required) required.add(str(field.name))
+    }
+    return jsonObject {
+        add("type", str("object"))
+        add("properties", JsonValue.fromObject(properties))
+        if (required.size > 0L) add("required", JsonValue.fromArray(required))
+        if (!input) add("additionalProperties", bool(false))
+    }
+}

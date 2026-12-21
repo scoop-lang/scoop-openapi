@@ -1,0 +1,50 @@
+package scoop.openapi.generator
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.collections.*
+import scoop.text.*
+
+internal fun verbs(): Array<String> = ["Get", "Put", "Post", "Delete", "Patch", "Head", "Options"]
+
+internal fun joinPath(prefix: String, suffix: String, source: JsonValue): String {
+    for (part in [prefix, suffix]) {
+        if (part != "" && !part.startsWith("/")) fail(source, "API paths must begin with /")
+        if (part.indexOf('?') >= 0L || part.indexOf('#') >= 0L || part.indexOf(' ') >= 0L)
+            fail(source, "unexpected query, fragment or space in API path")
+    }
+    if (suffix == "") return prefix.or("/")
+    return (if (prefix.endsWith("/")) prefix.slice(0L, prefix.charLength - 1L) else prefix) + suffix
+}
+
+internal fun pathNames(path: String, source: JsonValue): HashSet<String> {
+    val result = HashSet<String>()
+    for (part in path.split('/')) {
+        if (part.indexOf('{') < 0L && part.indexOf('}') < 0L) continue
+        if (!part.startsWith("{") || !part.endsWith("}") || part.charLength <= 2L)
+            fail(source, "path placeholders must occupy a whole segment: " + part)
+        val name = part.slice(1L, part.charLength - 1L)
+        if (name.indexOf('{') >= 0L || name.indexOf('}') >= 0L || name.indexOf('*') >= 0L)
+            fail(source, "invalid path parameter: " + name)
+        if (!result.add(name)) fail(source, "duplicate path parameter: " + name)
+    }
+    return result
+}
+
+internal class Paths {
+    private val patterns = HashMap<String, String>()
+    private val methods = HashSet<String>()
+    private val ids = HashSet<String>()
+
+    fun add(verb: String, path: String, id: String, source: JsonValue) {
+        val shape = path
+            .split('/')
+            .map { part -> if (part.startsWith("{")) "{}" else part }
+            .joinToString("/")
+        if ((patterns[shape] ?: path) != path) fail(source, "ambiguous path template: " + path)
+        patterns[shape] = path
+        if (!methods.add(verb + " " + path)) fail(source, "duplicate route: " + verb + " " + path)
+        if (!ids.add(id)) fail(source, "duplicate operationId: " + id)
+    }
+}

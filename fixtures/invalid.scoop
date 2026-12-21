@@ -1,0 +1,130 @@
+package example.invalid
+
+import scoop.openapi.*
+
+enum StatusResult {
+    @Status(200) Ok,
+    Error
+}
+
+// expect: missing @PathParam for id
+@Api
+class PathName {
+    @Get("/{id}")
+    public fun get(): Int = 0
+
+    @GenerateWith("scoop.openapi", ["ApiModule<PathName>"])
+    public companion object : ApiModule<PathName>
+}
+
+// expect: path parameters cannot be optional or defaulted
+@Api
+class Nullable {
+    @Get("/{id}")
+    public fun get(@PathParam id: Int?): Int = 0
+
+    @GenerateWith("scoop.openapi", ["ApiModule<Nullable>"])
+    public companion object : ApiModule<Nullable>
+}
+
+// expect: duplicate route: GET /users
+@Api
+class Duplicate {
+    @Get("/users")
+    public fun one(): Int = 0
+    @Get("/users")
+    public fun two(): Int = 1
+
+    @GenerateWith("scoop.openapi", ["ApiModule<Duplicate>"])
+    public companion object : ApiModule<Duplicate>
+}
+
+// expect: duplicate operationId: read
+@Api
+class Identifier {
+    @Get("/one")
+    @Operation(operationId = "read")
+    public fun one(): Int = 0
+    @Get("/two")
+    @Operation(operationId = "read")
+    public fun two(): Int = 1
+
+    @GenerateWith("scoop.openapi", ["ApiModule<Identifier>"])
+    public companion object : ApiModule<Identifier>
+}
+
+// expect: missing parameter binding for query
+@Api
+class NoSource {
+    @Get public fun list(query: String): String = query
+
+    @GenerateWith("scoop.openapi", ["ApiModule<NoSource>"])
+    public companion object : ApiModule<NoSource>
+}
+
+// expect: multiple @Body parameters
+@Api
+class TwoBodies {
+    @Post public fun create(@Body a: String, @Body b: String): String = a + b
+
+    @GenerateWith("scoop.openapi", ["ApiModule<TwoBodies>"])
+    public companion object : ApiModule<TwoBodies>
+}
+
+// expect: duplicate header parameter x-token
+@Api
+class DuplicateParam {
+    @Get public fun read(@Header("X-Token") a: Int, @Header("x-token") b: Int): Int = a + b
+
+    @GenerateWith("scoop.openapi", ["ApiModule<DuplicateParam>"])
+    public companion object : ApiModule<DuplicateParam>
+}
+
+// expect: response must have no body for DELETE 204
+@Api
+class BadStatus {
+    @Delete(status = 204)
+    public fun delete(): String = "gone"
+
+    @GenerateWith("scoop.openapi", ["ApiModule<BadStatus>"])
+    public companion object : ApiModule<BadStatus>
+}
+
+// expect: @Min exceeds @Max
+@Api
+class BadRange {
+    @Get public fun update(@Min(2L) @Max(1L) @Query page: Int): Int = page
+
+    @GenerateWith("scoop.openapi", ["ApiModule<BadRange>"])
+    public companion object : ApiModule<BadRange>
+}
+
+// expect: invalid @Pattern
+@Api
+class BadPattern {
+    @Get public fun search(@Pattern("[") @Query q: String): String = q
+
+    @GenerateWith("scoop.openapi", ["ApiModule<BadPattern>"])
+    public companion object : ApiModule<BadPattern>
+}
+
+// expect: ambiguous path template: /{name}
+@Api
+class Overlap {
+    @Get("/{id}")
+    public fun get(@PathParam id: Int): Int = id
+    @Put("/{name}")
+    public fun put(@PathParam name: String): String = name
+
+    @GenerateWith("scoop.openapi", ["ApiModule<Overlap>"])
+    public companion object : ApiModule<Overlap>
+}
+
+// expect: missing @Status on response variant
+@Api
+class BadEnum {
+    @Get public fun get(): StatusResult = StatusResult.Ok
+
+    @GenerateWith("scoop.openapi", ["ApiModule<BadEnum>"])
+    public companion object : ApiModule<BadEnum>
+}

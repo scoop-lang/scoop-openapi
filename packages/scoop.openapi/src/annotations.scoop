@@ -1,0 +1,88 @@
+package scoop.openapi
+
+@Target([AnnotationTarget.Class])
+public annotation class Api(val prefix: String = "", val tags: Array<String> = [])
+
+@Target([AnnotationTarget.Function])
+public annotation class Get(val path: String = "", val status: Int = 0)
+
+@Target([AnnotationTarget.Function])
+public annotation class Post(val path: String = "", val status: Int = 0)
+
+@Target([AnnotationTarget.Function])
+public annotation class Put(val path: String = "", val status: Int = 0)
+
+@Target([AnnotationTarget.Function])
+public annotation class Patch(val path: String = "", val status: Int = 0)
+
+@Target([AnnotationTarget.Function])
+public annotation class Delete(val path: String = "", val status: Int = 0)
+
+@Target([AnnotationTarget.Function])
+public annotation class Head(val path: String = "", val status: Int = 0)
+
+@Target([AnnotationTarget.Function])
+public annotation class Options(val path: String = "", val status: Int = 0)
+
+@Target([AnnotationTarget.Function])
+public annotation class Operation(
+    val summary: String = "",
+    val description: String = "",
+    val operationId: String = "",
+    val deprecated: Boolean = false
+)
+
+@Target([AnnotationTarget.ValueParameter])
+public annotation class PathParam(val name: String = "", val description: String = "")
+
+@Target([AnnotationTarget.ValueParameter])
+public annotation class Query(val name: String = "", val description: String = "")
+
+@Target([AnnotationTarget.ValueParameter])
+public annotation class Header(val name: String = "", val description: String = "")
+
+@Target([AnnotationTarget.ValueParameter])
+public annotation class Cookie(val name: String = "", val description: String = "")
+
+@Target([AnnotationTarget.ValueParameter])
+public annotation class Body
+
+@Target([AnnotationTarget.ValueParameter])
+public annotation class QueryObject
+
+@Target([AnnotationTarget.ValueParameter])
+public annotation class Context
+
+@Target([AnnotationTarget.EnumVariant])
+public annotation class Status(val code: Int, val description: String = "")
+
+@Target([AnnotationTarget.Class, AnnotationTarget.Function])
+public annotation class Security(val name: String, val scopes: Array<String> = [])
+
+@Target(
+    [
+        AnnotationTarget.Class,
+        AnnotationTarget.Field,
+        AnnotationTarget.Property,
+        AnnotationTarget.ValueParameter
+    ]
+)
+public annotation class Schema(
+    val description: String = "",
+    val name: String = "",
+    val format: String = "",
+    val example: String = "",
+    val json: String = ""
+)
+
+@Target([AnnotationTarget.ValueParameter, AnnotationTarget.Field, AnnotationTarget.Property])
+public annotation class Min(val value: Long)
+
+@Target([AnnotationTarget.ValueParameter, AnnotationTarget.Field, AnnotationTarget.Property])
+public annotation class Max(val value: Long)
+
+@Target([AnnotationTarget.ValueParameter, AnnotationTarget.Field, AnnotationTarget.Property])
+public annotation class Length(val min: Int = 0, val max: Int = - 1)
+
+@Target([AnnotationTarget.ValueParameter, AnnotationTarget.Field, AnnotationTarget.Property])
+public annotation class Pattern(val value: String)

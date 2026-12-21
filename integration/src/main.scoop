@@ -1,0 +1,98 @@
+package example.users
+
+import scoop.asyncio.*
+import scoop.http.server.*
+import scoop.openapi.*
+import scoop.platform.fs.*
+
+@Api(prefix = "/users", tags = ["Users"])
+public class UserController(public val defaultName: String) {
+    @Get("/{id}")
+    @Operation(summary = "Get a user", operationId = "getUser")
+    public suspend fun read(@Min(1L) @PathParam id: Long): Lookup {
+        if (id == 2L) return Lookup.Forbidden
+        if (id != 1L) return Lookup.Missing(Problem("not found"))
+        return Lookup.Found(User(id, defaultName))
+    }
+
+    @Get
+    public fun listUsers(
+        @Min(1L) @Max(50L) @Query page: Long = 1L,
+        @Query keyword: String? = None
+    ): Array<User> = [User(page, keyword ?: defaultName)]
+
+    @Get("/search")
+    public fun search(@QueryObject input: Search): User = User(
+        input.page.toLong(),
+        input.keyword ?: defaultName
+    )
+
+    @Post(status = 201)
+    public fun create(@Body input: CreateUser): User = User(
+        input.age.toLong(),
+        input.displayName,
+        input.note
+    )
+
+    @Get("/defaults")
+    public fun defaults(
+        @Query name: String = "user",
+        @Query active: Boolean = true,
+        @Query from: Int = 1,
+        @Query to: Int = from + 1
+    ): String = f"${name} ${active} ${from} ${to}"
+
+    @Get("/info")
+    public fun info(
+        @Header("X-Client") client: String,
+        @Cookie theme: String?,
+        @Context ctx: HttpContext
+    ): String = ctx.request.method + " " + client + " " + (theme ?: "light")
+
+    @Delete("/{id}")
+    @Security("bearerAuth")
+    public fun deleteUser(@PathParam id: Long) {
+        println(f"Deleting ${id}")
+    }
+
+    @GenerateWith("scoop.openapi", ["ApiModule<UserController>"])
+    public companion object : ApiModule<UserController>
+}
+
+public fun userApi(controller: UserController?): OpenApi = openApi {
+    title = "User Service"
+    version = "1.0.0"
+    bearer()
+    when (controller) {
+        case None -> document(UserController.Companion)
+        case Some(val instance) -> register(UserController.Companion, instance)
+    }
+}
+
+fun main(args: Array<String>) {
+    if (args.size == 3L && args[1L] == "--export-openapi") {
+        Path.fromString(args[2L]).writeText(userApi(None).specJson())
+        return
+    }
+    val testMode = args.size == 3L && args[1L] == "--listen-file"
+    val api = userApi(Some(UserController("Ada")))
+    val loop = eventLoop()
+    loop
+        .run {
+            val scope = this
+            HttpServer
+                .listen(scope, port = if (testMode) 0 else 8080) {
+                    api.mount(this)
+                    get("/openapi.json", api.specHandler())
+                    get("/docs", api.swaggerUi())
+                }
+                .useAsync suspend { server ->
+                    val address = server.localAddress.toString()
+                    if (testMode)
+                        Path.fromString(args[2L]).writeText(address)
+                    else
+                        println("Listening at http://" + address)
+                    server.awaitTermination()
+                }
+        }
+}

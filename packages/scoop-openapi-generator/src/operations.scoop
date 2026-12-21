@@ -1,0 +1,141 @@
+package scoop.openapi.generator
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.collections.*
+import scoop.text.*
+
+internal class Handler(
+    val gen: Generator,
+    val method: JsonValue,
+    val verb: String,
+    val path: String
+) {
+    private val operation = gen.find(method.items("annotations"), "Operation")
+    val id = (operation?.arg(2L) ?: "").or(method.text("name"))
+    val parameters = ArrayList<JsonValue>()
+    private val bound = HashSet<String>()
+    val body = Body()
+    val args = ArrayList<Binding>()
+    var requestBody: JsonValue? = None
+    private val placeholders = pathNames(path, method)
+
+    fun generate(annotation: JsonValue, api: JsonValue, security: JsonValue?): String {
+        if (method.field("access").text("visibility") != "public")
+            fail(method, "API methods must be public")
+        if (method.items("typeParameters").size !=
+            0L ||
+            method.items("contextParameters").size !=
+            0L
+        )
+            fail(method, "API methods cannot declare type parameters or context parameters")
+        if (method.field("effects").text("safety") != "safe")
+            fail(method, "API methods must be safe")
+        for (param in method.items("parameters"))
+            bind(param)
+        for (name in placeholders)
+            if (!bound.contains("path:" + name)) fail(annotation, "missing @PathParam for " + name)
+        val result = method.typeOf("result")
+        val responses = responses(result, annotation.arg(1L).toLong())
+        val own = when (gen.find(method.items("annotations"), "Security")) {
+            case Some(val a) -> Some(a)
+            case None -> security
+        }
+        val info = metadata(id, api, operation, own, parameters, requestBody, responses)
+        return "routes.endpoint(" +
+            literal(verb) +
+            ", " +
+            literal(path) +
+            ", " +
+            literal(Json.stringify(info)) +
+            ", suspend { controller, request ->\n" +
+            body.text() +
+            "\n})"
+    }
+
+    fun parameter(
+        name: String,
+        source: String,
+        description: String,
+        value: JsonValue,
+        required: Boolean,
+        origin: JsonValue
+    ): Long {
+        if (source == "path" && !placeholders.contains(name))
+            fail(origin, "unknown path parameter " + name)
+        val key = if (source == "header") name.lowercaseAscii() else name
+        if (source ==
+            "header" &&
+            (key == "content-type" || key == "authorization" || key == "accept")
+        )
+            fail(origin, "OpenAPI ignores header " + name + "; use @Context or @Security")
+        if (!bound.add(source + ":" + key))
+            fail(origin, "duplicate " + source + " parameter " + name)
+        val index = parameters.size
+        parameters
+            .add(
+                jsonObject {
+                    add("name", str(name))
+                    add("in", str(source))
+                    add("required", bool(required))
+                    if (description != "") add("description", str(description))
+                    add("schema", value)
+                }
+            )
+        return index
+    }
+
+    /** Omit absent arguments at the call site, preserving definition-site default expressions. */
+    fun call(start: Long = 0L, previous: String = ""): String {
+        var actual = previous
+        for (i in start..<args.size) {
+            val arg = args[i]
+            val prefix = actual + (if (actual == "") "" else ", ") + ident(arg.name) + " = "
+            if (arg.omit) {
+                val value = body.name()
+                val option = gen.names.core("Option")
+                val supplied = call(i + 1L, prefix + value)
+                val absent = call(i + 1L, actual)
+                return f"when (${arg.value}) {\ncase ${option}.Some(val ${value}) -> ${
+                    supplied
+                }\ncase ${option}.None -> ${absent}\n}"
+            }
+            actual = prefix + arg.value
+        }
+        return "controller." + ident(method.text("name")) + "(" + actual + ")"
+    }
+}
+
+private fun metadata(
+    id: String,
+    api: JsonValue,
+    op: JsonValue?,
+    security: JsonValue?,
+    parameters: List<JsonValue>,
+    requestBody: JsonValue?,
+    responses: JsonValue
+): JsonValue = jsonObject {
+    add("operationId", str(id))
+    val tags = api.strings(1L)
+    if (tags.size > 0L) add("tags", tags)
+    if (present(op)) {
+        val source = op!!
+        if (source.arg(0L) != "") add("summary", str(source.arg(0L)))
+        if (source.arg(1L) != "") add("description", str(source.arg(1L)))
+        if (source.flag(3L)) add("deprecated", bool(true))
+    }
+    if (present(security)) {
+        val name = security!!.arg(0L)
+        val scopes = security!!.strings(1L)
+        val requirement = jsonObject { if (name != "") add(name, scopes) }
+        add("security", JsonValue.fromArray([requirement]))
+    }
+    if (parameters.size != 0L) add("parameters", JsonValue.fromArray(parameters))
+    if (present(requestBody)) add("requestBody", requestBody!!)
+    add("responses", responses)
+}
+
+internal fun content(schema: JsonValue): JsonValue = jsonObject {
+    add("application/json", jsonObject { add("schema", schema) })
+}

@@ -1,0 +1,40 @@
+package example.users
+
+import scoop.openapi.*
+
+@Schema(description = "A public profile")
+public struct User(
+    val id: Long,
+    @Serialize(rename = "display_name") val displayName: String,
+    val note: String? = None,
+    @Serialize(ignore = true) val internalId: Long = 0L
+) {
+    @GenerateWith("scoop.codec", ["ValueEncoder<User>"])
+    public companion object : ValueEncoder<User>
+}
+
+public struct CreateUser(
+    @Serialize(rename = "display_name") @Length(min = 2, max = 32) @Pattern("^[A-Za-z ]+$")
+    @Schema(example = "Ada") val displayName: String,
+    @Min(1L) @Max(100L) val age: Int = 18,
+    val note: String? = None
+) {
+    @GenerateWith("scoop.codec", ["ValueDecoder<CreateUser>"])
+    public companion object : ValueDecoder<CreateUser>
+}
+
+public struct Search(@Min(1L) val page: Int = 1, val keyword: String? = None) {
+    @GenerateWith("scoop.codec", ["ValueDecoder<Search>"])
+    public companion object : ValueDecoder<Search>
+}
+
+public struct Problem(val message: String) {
+    @GenerateWith("scoop.codec", ["ValueEncoder<Problem>"])
+    public companion object : ValueEncoder<Problem>
+}
+
+public enum Lookup {
+    @Status(200) Found(User),
+    @Status(404, "User not found") Missing(Problem),
+    @Status(403) Forbidden
+}

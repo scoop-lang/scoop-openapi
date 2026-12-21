@@ -1,0 +1,100 @@
+package scoop.openapi.generator
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.collections.*
+import scoop.text.*
+
+internal fun Handler.responses(result: TypeExpr, status: Long): JsonValue {
+    val entries = LinkedHashMap<String, JsonValue>()
+    val variants = statusVariants(result)
+    if (variants.size == 0L) {
+        val empty = result.isDeclaration(gen.ctx.coreId("Unit"))
+        val code = if (status != 0L) status else if (empty) 204L else 200L
+        if (empty) {
+            body.line(call())
+            body.line(response(entries, code, "", None, "", method))
+        } else {
+            val value = body.save(call())
+            body.line(response(entries, code, "", Some(result), value, method))
+        }
+    } else {
+        if (status != 0L) fail(method, "do not combine a method status and @Status variants")
+        val members = Members(gen.ctx.membersOf(result))
+        val alias = body.name()
+        body.line("typealias " + alias + " = " + gen.names.spelling(result))
+        body.line("when (" + call() + ") {")
+        for (variant in variants) {
+            val a = gen.find(variant.items("annotations"), "Status") ?:
+                fail(variant, "missing @Status on response variant")
+            val slots = members.variantSlots(variant)
+            if (slots.size > 1L) fail(variant, "a status variant accepts at most one payload")
+            val value = body.name()
+            val pattern = when (variant.text("style")) {
+                "unit" -> ""
+                "named" -> " { " + ident(slots[0L].name) + ": val " + value + " }"
+                else -> "(val " + value + ")"
+            }
+            val payload = if (slots.size == 0L) None else Some(slots[0L].applied)
+            val reply = response(
+                entries,
+                a.arg(0L).toLong(),
+                a.arg(1L).or(variant.text("name")),
+                payload,
+                value,
+                a
+            )
+            body
+                .line(
+                    "case " + alias + "." + ident(variant.text("name")) + pattern + " -> " + reply
+                )
+        }
+        body.line("}")
+    }
+    if ((parameters.size > 0L || present(requestBody)) && !entries.containsKey("400"))
+        entries["400"] = description("Invalid request")
+    if (present(requestBody)) {
+        if (!entries.containsKey("415"))
+            entries["415"] = description("Expected a JSON content type")
+        if (!entries.containsKey("413")) entries["413"] = description("Request body too large")
+    }
+    return jsonObject {
+        for (key in entries.keys)
+            add(key, entries[key]!!)
+    }
+}
+
+private fun description(value: String): JsonValue = jsonObject { add("description", str(value)) }
+
+private fun Handler.statusVariants(ty: TypeExpr): List<JsonValue> {
+    if (ty.kind != "nominal" && ty.kind != "nominalApplication") return []
+    val shape = gen.ctx.describe(ty).field("shape")
+    if (shape.text("kind") != "nominal") return []
+    if (shape.field("nominalKind").text("kind") != "enum") return []
+    val variants = gen.ctx.membersOf(ty).items("variants")
+    for (variant in variants)
+        if (present(gen.find(variant.items("annotations"), "Status"))) return variants
+    return []
+}
+
+private fun Handler.response(
+    entries: LinkedHashMap<String, JsonValue>,
+    code: Long,
+    message: String,
+    payload: TypeExpr?,
+    value: String,
+    origin: JsonValue
+): String {
+    val key = code.toString()
+    if (code < 200L || code > 599L) fail(origin, "invalid HTTP response status " + key)
+    if (entries.containsKey(key)) fail(origin, "duplicate response status " + key)
+    val info = description(message.or(if (code == 204L) "No content" else "HTTP " + key))
+    entries[key] = info
+    val ty = payload ?: return "request.noContent(" + key + "U)"
+    if (code == 204L || code == 205L || code == 304L || verb == "HEAD")
+        fail(origin, "response must have no body for " + verb + " " + key)
+    val schema = gen.schema(ty, false)
+    entries[key] = combine(info, jsonObject { add("content", content(schema)) })
+    return "request.reply(" + value + ", " + key + "U)"
+}

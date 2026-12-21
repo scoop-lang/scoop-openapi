@@ -1,0 +1,129 @@
+package scoop.openapi.generator
+
+import scoop.generator.*
+import scoop.generator.source.*
+import scoop.json.*
+import scoop.collections.*
+import scoop.text.*
+
+fun main() {
+    runGenerator("scoop.openapi") { ctx -> generateApi(ctx) }
+}
+
+private fun generateApi(ctx: GeneratorContext): String? {
+    val req = ctx.unaryRequirement(["scoop", "openapi", "ApiModule"]) ?: return None
+    if (ctx.method.name != "definition") throw GenerationError("expected ApiModule.definition")
+    return Some(Generator(ctx, req.provider).generate(req.target))
+}
+
+internal class Generator(val ctx: GeneratorContext, private val provider: ConeId) {
+    val names = Names(ctx)
+    val option = ctx.coreId("Option")
+    val serialize = ctx.annotationId(ctx.core, ["Serialize"])
+    val schemas = LinkedHashMap<String, JsonValue>()
+    val owners = HashMap<String, String>()
+    private val annotations = HashMap<String, AnnotationId>()
+
+    fun find(values: List<JsonValue>, name: String): JsonValue? {
+        if (values.size == 0L) return None
+        val id = annotations
+            .getOrPut(name) { ctx.annotationId(provider, ["scoop", "openapi", name]) }
+        return values.find { a -> a.text("annotation") == id.value }
+    }
+
+    fun generate(target: TypeExpr): String {
+        val shape = ctx.describe(target).field("shape")
+        val annotations = shape.items("annotations")
+        val api = find(annotations, "Api") ?:
+            throw GenerationError("ApiModule requires a controller annotated with @Api")
+        val security = find(annotations, "Security")
+        val operations = ArrayList<String>()
+        val paths = Paths()
+        for (method in ctx.membersOf(target).items("methods")) {
+            val route = select(method, verbs()) ?: continue
+            val(name, annotation) = route
+            val verb = name.uppercaseAscii()
+            val path = joinPath(api.arg(0L), annotation.arg(0L), annotation)
+            val handler = Handler(this, method, verb, path)
+            val code = try {
+                handler.generate(annotation, api, security)
+            } catch (e: ProtocolException) {
+                fail(
+                    method,
+                    method.text("name") + ": " + (e.message ?: "incomplete generator metadata")
+                )
+            }
+            paths.add(verb, path, handler.id, annotation)
+            operations.add(code)
+        }
+        if (operations.size == 0L) fail(api, "@Api controller has no annotated operations")
+        val definition = names.useType(["scoop", "openapi", "ApiDefinition"])
+        val components = JsonValue.fromObject(schemas.map { entry -> (entry.key, entry.value) })
+        val body = Body()
+        body
+            .line(
+                "val routes = " +
+                    definition +
+                    "<" +
+                    names.spelling(target) +
+                    ">(" +
+                    literal(Json.stringify(components)) +
+                    ")"
+            )
+        for (operation in operations)
+            body.line(operation)
+        body.line("return routes")
+        return names.finish(body)
+    }
+
+    fun select(member: JsonValue, options: List<String>): (String, JsonValue)? {
+        var found: (String, JsonValue)? = None
+        for (name in options) {
+            val a = find(member.items("annotations"), name) ?: continue
+            if (present(found)) fail(a, "conflicting annotations on " + member.text("name"))
+            found = Some((name, a))
+        }
+        return found
+    }
+}
+
+internal fun <T> present(item: T?): Boolean = when (item) {
+    case Some(_) -> true
+    case None -> false
+}
+
+internal fun fail(source: JsonValue, message: String): Nothing = throw GenerationError(
+    message,
+    source["origin"]
+)
+
+internal fun JsonValue.arg(index: Long): String = items("arguments")[index]
+    .field("value")
+    .text("value")
+
+internal fun JsonValue.flag(index: Long): Boolean = items("arguments")[index]
+    .field("value")
+    .field("value")
+    .asBoolean()
+
+internal fun JsonValue.strings(index: Long): JsonValue = JsonValue
+    .fromArray(
+        items("arguments")[index]
+            .items("elements")
+            .map { e -> e.field("value").field("value").field("value") }
+    )
+
+internal fun JsonValue.typeOf(key: String): TypeExpr = TypeExpr(field(key).field("appliedType"))
+
+internal fun str(s: String): JsonValue = JsonValue.fromString(s)
+
+internal fun bool(b: Boolean): JsonValue = JsonValue.fromBoolean(b)
+
+internal fun String.or(fallback: String): String = if (this == "") fallback else this
+
+internal fun combine(base: JsonValue, extra: JsonValue): JsonValue = jsonObject {
+    for ((key, value) in base.members())
+        if (!extra.containsKey(key)) add(key, value)
+    for ((key, value) in extra.members())
+        add(key, value)
+}

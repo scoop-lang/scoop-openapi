@@ -1,0 +1,103 @@
+package scoop.openapi
+
+import scoop.http.server.*
+import scoop.json.*
+import scoop.test.*
+
+private class TestModule(
+    private val path: String,
+    private val id: String,
+    private val verb: String = "GET",
+    private val schemas: String = "{}",
+    private val secured: Boolean = false
+) : ApiModule<Int> {
+    public override fun definition(): ApiDefinition<Int> {
+        val result = ApiDefinition<Int>(schemas)
+        val security = if (secured) ",\"security\":[{\"auth\":[]}]" else ""
+        val op = "{\"operationId\":\"" +
+            id +
+            "\",\"responses\":{\"204\":{\"description\":\"OK\"}}" +
+            security +
+            "}"
+        result.endpoint(verb, path, op, suspend { _, request -> request.noContent(204U) })
+        return result
+    }
+}
+
+@Test
+private class BuilderTests {
+    @Test
+    fun sharedPathAndOfflineDocument() {
+        val get = TestModule("/users", "read")
+        val post = TestModule("/users", "write", "POST")
+        val api = openApi {
+            title = "Demo"
+            description = "test"
+            server("https://example.org")
+            register(get, 1)
+            register(post, 2)
+        }
+        val offline = openApi {
+            title = "Demo"
+            description = "test"
+            server("https://example.org")
+            document(get)
+            document(post)
+        }
+        assertEquals(api.specJson(), offline.specJson())
+        val json = Json.parse(api.specJson())
+        assertEquals(2L, json["paths"]!!["/users"]!!.size)
+        assertEquals("Demo", json["info"]!!["title"]!!.asString())
+        assertEquals("https://example.org", json["servers"]!!.elements()[0L]["url"]!!.asString())
+    }
+
+    @Test
+    fun conflictsAcrossControllers() {
+        val first = TestModule("/a/{id}", "getOne", schemas = "{\"A\":{\"type\":\"string\"}}")
+        for (
+            module in [
+                TestModule("/a/{id}", "other"),
+                TestModule("/a/{name}", "other", "POST"),
+                TestModule("/b", "getOne"),
+                TestModule("/b", "other", schemas = "{\"A\":{\"type\":\"integer\"}}")
+            ]
+        ) {
+            assertFailsWith<IllegalArgumentException> {
+                val _ = openApi {
+                    document(first);
+                    document(module)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun unresolvedSecurity() {
+        val module = TestModule("/private", "read", secured = true)
+        assertFailsWith<IllegalArgumentException> { val _ = openApi { document(module) } }
+        val api = openApi {
+            document(module);
+            bearer("auth")
+        }
+        assertEquals(
+            "bearer",
+            Json
+                .parse(api.specJson())["components"]!!["securitySchemes"]!!["auth"]!!["scheme"]!!
+                .asString()
+        )
+    }
+
+    @Test
+    fun nestedInputConstraints() {
+        val rules = Json
+            .parse("{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/Item\"}}")
+        val defs = Json
+            .parse(
+                "{\"Item\":{\"properties\":{\"score\":{\"minimum\":9007199254740993},\"label\":{\"minLength\":2}}}}"
+            )
+        validate(Json.parse("[{\"score\":9007199254740993,\"label\":\"测试\"}]"), rules, defs, "body")
+        for (input in ["[{\"score\":9007199254740992}]", "[{\"label\":\"短\"}]"]) {
+            assertFailsWith<HttpRejection> { validate(Json.parse(input), rules, defs, "body") }
+        }
+    }
+}

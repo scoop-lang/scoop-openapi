@@ -1,0 +1,87 @@
+package scoop.openapi
+
+import scoop.json.*
+import scoop.regex.*
+import scoop.text.*
+
+internal fun baseSchema(schema: JsonValue): JsonValue {
+    val choices = schema["anyOf"] ?: return schema
+    return choices.elements()[0L]
+}
+
+private fun number(value: JsonValue, key: String, bound: JsonValue, name: String) {
+    val left = value.asNumberToken().toLongOrNone()
+    val right = bound.asNumberToken().toLongOrNone()
+    val failed = if (left != None && right != None) {
+        if (key == "minimum") left!! < right!! else left!! > right!!
+    } else {
+        if (key == "minimum")
+            value.asDouble() < bound.asDouble()
+        else
+            value.asDouble() > bound.asDouble()
+    }
+    if (failed) badRequest(name + " violates " + key)
+}
+
+/** The codec checks the JSON shape. Walk supplied values for additional annotation constraints. */
+internal fun validate(value: JsonValue, schema: JsonValue, definitions: JsonValue, name: String) {
+    if (value.kind == JsonValueKind.Null) return
+    val base = baseSchema(schema)
+    val ref = base["$ref"]?.asString() ?: ""
+    val prefix = "#/components/schemas/"
+    val rules = if (ref.startsWith(prefix))
+        definitions[ref.slice(prefix.charLength, ref.charLength)] ?: base
+    else
+        base
+    when (value.kind) {
+        case JsonValueKind.String -> {
+            val s = value.asString()
+            if (s.charLength < (rules["minLength"]?.asLong() ?: 0L))
+                badRequest(name + " is too short")
+            if (s.charLength > (rules["maxLength"]?.asLong() ?: s.charLength))
+                badRequest(name + " is too long")
+            val pattern = rules["pattern"]?.asString() ?: return
+            if (!Regex(pattern).use { re -> re.containsMatchIn(s) })
+                badRequest(name + " does not match pattern")
+        }
+
+        case JsonValueKind.Number -> {
+            for (key in ["minimum", "maximum"]) {
+                val bound = rules[key] ?: continue
+                number(value, key, bound, name)
+            }
+        }
+
+        case JsonValueKind.Object -> {
+            val fields = rules["properties"]
+            val variants = rules["oneOf"]?.elements() ?: []
+            for ((key, child) in value.members()) {
+                var entry = when (fields) {
+                    case Some(val props) -> props[key]
+                    case None -> rules["additionalProperties"]
+                }
+                for (variant in variants) {
+                    val props = variant["properties"] ?: continue
+                    if (props.containsKey(key)) entry = props[key]
+                }
+                val nested = entry ?: continue
+                if (nested.kind == JsonValueKind.Object)
+                    validate(child, nested, definitions, name + "." + key)
+            }
+        }
+
+        case JsonValueKind.Array -> {
+            val prefixItems = rules["prefixItems"]?.elements() ?: []
+            var i = 0L
+            for (child in value.elements()) {
+                val nested = if (i < prefixItems.size) Some(prefixItems[i]) else rules["items"]
+                i += 1L
+                val rule = nested ?: continue
+                if (rule.kind == JsonValueKind.Object)
+                    validate(child, rule, definitions, name + "[]")
+            }
+        }
+
+        else -> Unit
+    }
+}

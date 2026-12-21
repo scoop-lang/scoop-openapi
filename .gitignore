@@ -1,0 +1,5 @@
+target/
+.scoop/
+__pycache__/
+.DS_Store
+.ruff_cache/
