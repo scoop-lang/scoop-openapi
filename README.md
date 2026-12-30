@@ -125,6 +125,6 @@ public enum Lookup {
 
 在 Python 3.13 的虚拟环境中安装 `openapi-spec-validator==0.7.2`，运行 `bash test.sh`。脚本检查格式，安装生成器，构建工作区并运行 Scoop 测试，再校验离线文档、真实回环 HTTP 响应和编译错误诊断。测试服务使用系统分配的端口。
 
-CI 在 Linux x86_64、Linux arm64、macOS arm64 和 Windows x86_64 上运行测试，并在隔离的 S3 环境中验证两个 Cone 的发布、重试和版本冲突。手动运行 Release 并指定标签会构建候选包。推送 `scoop/scoop.openapi/v0.2.0` 或 `scoop/scoop-openapi-generator/v0.2.0` 格式的标签会发布对应的一个 Cone。正式发布使用仓库变量 `R2_ENDPOINT_URL`、`R2_BUCKET_NAME` 和 Actions 密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
+CI 在 Linux x86-64 上运行测试，并在隔离的 S3 环境中验证两个 Cone 的发布、重试和版本冲突。手动运行 Release 并指定标签会构建候选包。推送 `scoop/scoop.openapi/v0.2.0` 或 `scoop/scoop-openapi-generator/v0.2.0` 格式的标签会发布对应的一个 Cone。正式发布使用仓库变量 `R2_ENDPOINT_URL`、`R2_BUCKET_NAME` 和 Actions 密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
 
 采用 MIT 或 Apache-2.0 双许可。
