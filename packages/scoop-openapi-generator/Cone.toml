@@ -3,7 +3,7 @@ schema = 1
 [cone]
 group = "scoop"
 name = "scoop-openapi-generator"
-version = "0.1.0"
+version = "0.2.0"
 kind = "executable"
 description = "从 Scoop 控制器和 DTO 的注解生成 HTTP 服务端路由与 OpenAPI 3.1 文档"
 categories = ["tools"]
@@ -17,10 +17,10 @@ license = { workspace = true }
 generator = "scoop.openapi"
 
 [dependencies]
-"scoop:scoop.std" = "0.1.2"
-"scoop:scoop.json" = "0.1.3"
-"scoop:scoop.regex" = "0.1.0"
-"scoop:scoop.generator" = "0.1.0"
+"scoop:scoop.std" = "0.2.0"
+"scoop:scoop.json" = "0.2.0"
+"scoop:scoop.regex" = "0.2.0"
+"scoop:scoop.generator" = "0.2.0"
 
 [test-dependencies]
 "scoop:scoop.test" = "0.1.0"

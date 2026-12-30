@@ -9,7 +9,7 @@
 
 ## 快速体验
 
-本仓库使用 Scoop 0.1.4 验证。Windows 上使用 `sco`。在仓库根目录执行以下命令即可运行[用户服务](integration/src/main.scoop)。
+本仓库使用 Scoop 0.2.0-alpha.1 验证。Windows 上使用 `sco`。在仓库根目录执行以下命令即可运行[用户服务](integration/src/main.scoop)。
 
 ```sh
 scoop install scoop:scoop-codec-generator
@@ -40,8 +40,8 @@ scoop install --list
 
 ```toml
 [dependencies]
-"scoop:scoop.openapi" = "0.1.0"
-"scoop:scoop.http.server" = "0.1.3"
+"scoop:scoop.openapi" = "0.2.0"
+"scoop:scoop.http.server" = "0.2.0"
 ```
 
 为返回的 DTO 提供 `ValueEncoder`，为 JSON 请求体和查询对象提供 `ValueDecoder`。这里用 `scoop.codec` 生成实现。框架生成器负责实现 `ApiModule<T>.definition()`。
@@ -91,6 +91,8 @@ fun spec(): String = openApi {
 
 控制器可为类或接口。为公开的普通方法或 `suspend` 方法标注 `@Get`、`@Post`、`@Put`、`@Patch`、`@Delete`、`@Head` 或 `@Options`。省略路径时直接使用控制器前缀。`@Operation` 可给出 `summary`、`description`、`deprecated` 和 `operationId`，默认 ID 为方法名。
 
+端点沿用 HTTP 服务端的效应上界，允许抛出异常和读取当前事件循环。类方法的效应通常可以推导。声明接口时需要写出允许的效应，例如 `public fun update(@Body value: Node): Node !{Throw<Throwable>}`。异步端点还可以使用 `Context<EventLoop>`。同时使用同名的请求注解时，可用 `import scoop.openapi.Context as RequestContext` 给注解改名。
+
 | 注解 | 绑定规则 |
 | --- | --- |
 | `@PathParam` | 必填，名称与路径中的 `{name}` 对应。占位符独占一段，不能有默认值 |
@@ -123,6 +125,6 @@ public enum Lookup {
 
 在 Python 3.13 的虚拟环境中安装 `openapi-spec-validator==0.7.2`，运行 `bash test.sh`。脚本检查格式，安装生成器，构建工作区并运行 Scoop 测试，再校验离线文档、真实回环 HTTP 响应和编译错误诊断。测试服务使用系统分配的端口。
 
-CI 在 Linux x86_64、Linux arm64、macOS arm64 和 Windows x86_64 上运行测试，并在隔离的 S3 环境中验证两个 Cone 的发布、重试和版本冲突。手动运行 Release 并指定标签会构建候选包。推送 `scoop/scoop.openapi/v0.1.0` 或 `scoop/scoop-openapi-generator/v0.1.0` 格式的标签会发布对应的一个 Cone。正式发布使用仓库变量 `R2_ENDPOINT_URL`、`R2_BUCKET_NAME` 和 Actions 密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
+CI 在 Linux x86_64、Linux arm64、macOS arm64 和 Windows x86_64 上运行测试，并在隔离的 S3 环境中验证两个 Cone 的发布、重试和版本冲突。手动运行 Release 并指定标签会构建候选包。推送 `scoop/scoop.openapi/v0.2.0` 或 `scoop/scoop-openapi-generator/v0.2.0` 格式的标签会发布对应的一个 Cone。正式发布使用仓库变量 `R2_ENDPOINT_URL`、`R2_BUCKET_NAME` 和 Actions 密钥 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
 
 采用 MIT 或 Apache-2.0 双许可。
