@@ -1,20 +1,21 @@
 package scoop.openapi
 
 import scoop.collections.*
+import scoop.openapi.routing.EndpointHandler
 import scoop.http.server.*
 import scoop.json.*
 import scoop.text.*
 
 /** Generated on the companion of a controller. No controller instance is needed for documentation. */
 public interface ApiModule<T> {
-    public fun definition(): ApiDefinition<T>
+    public fun definition(): ApiDefinition<T> !{Throw<Throwable>}
 }
 
 internal class Endpoint<T>(
     val method: String,
     val path: String,
     val operation: JsonValue,
-    val invoke: suspend (T, ApiRequest) -> HttpResult
+    val invoke: EndpointHandler<T>
 ) {
     fun bind(instance: T, schemas: JsonValue): HttpHandler = suspend { context ->
         invoke(instance, ApiRequest(context, operation, schemas))
@@ -29,7 +30,7 @@ public class ApiDefinition<T> public constructor(schemasJson: String = "{}") {
         method: String,
         path: String,
         operationJson: String,
-        handler: suspend (T, ApiRequest) -> HttpResult
+        handler: EndpointHandler<T>
     ) {
         endpoints.add(Endpoint<T>(method, path, Json.parse(operationJson), handler))
     }
@@ -51,7 +52,7 @@ public class OpenApi internal constructor(
 
     public fun mount(router: RouterBuilder) {
         for (entry in routes)
-            router.route(entry.method, entry.path, entry.handler)
+            router.route(entry.method, entry.path, entry.handler, ArrayList<HttpMiddleware>())
     }
 
     /** Loads a pinned Swagger UI distribution. The default spec is served by this app. */
@@ -67,7 +68,7 @@ public class OpenApi internal constructor(
     }
 }
 
-public fun openApi(configure: OpenApiBuilder.() -> Unit): OpenApi {
+public fun <effect E> openApi(configure: OpenApiBuilder.() -> Unit !E): OpenApi {
     val builder = OpenApiBuilder()
     builder.configure()
     return builder.build()

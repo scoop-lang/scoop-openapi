@@ -1,0 +1,9 @@
+package scoop.openapi.routing
+
+import scoop.asyncio.EventLoop
+import scoop.http.server.HttpResult
+import scoop.openapi.ApiRequest
+
+/** Same task binding and failure contract as HttpHandler. */
+public typealias EndpointHandler<T> = suspend (T, ApiRequest) -> HttpResult
+    !{Context<EventLoop>, Throw<Throwable>}

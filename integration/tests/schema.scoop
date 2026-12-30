@@ -26,7 +26,7 @@ internal class Node(
 @Api
 internal interface TreeApi {
     @Put("/tree")
-    public fun update(@Body value: Node): Node
+    public fun update(@Body value: Node): Node !{Throw<Throwable>}
 
     @GenerateWith("scoop.openapi", ["ApiModule<TreeApi>"])
     public companion object : ApiModule<TreeApi>

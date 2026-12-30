@@ -18,7 +18,7 @@ version = "0.1.0"
 kind = "library"
 
 [dependencies]
-"scoop:scoop.openapi" = {{ path = {json.dumps(str(library))}, version = "0.1.0" }}
+"scoop:scoop.openapi" = {{ path = {json.dumps(str(library))}, version = "0.2.0" }}
 """
     (root / "Cone.toml").write_text(manifest, encoding="utf-8")
     (root / "src").mkdir()
